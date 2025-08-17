@@ -369,7 +369,35 @@ def window_reverse(windows, window_size, dims):
         x = windows.view(b, h // window_size[0], w // window_size[0], window_size[0], window_size[1], -1)
         x = x.permute(0, 1, 3, 2, 4, 5).contiguous().view(b, h, w, -1)
     return x
+class MoE_Gating_Network(nn.Module):
+    def __init__(self, dim, hidden_dim, mlp_ratio,num_experts):
+        super(MoE_Gating_Network, self).__init__()
+        self.Weight = nn.Sequential(
+            nn.Linear(dim, dim),
+            nn.ReLU(),
+            nn.Sigmoid()
+        )
+        mlp_hidden_dim = int(dim * mlp_ratio)
+        self.mlp = Mlp(hidden_size=dim, mlp_dim=mlp_hidden_dim, act="GELU", dropout_rate=drop, dropout_mode="swin")
+        self.softmax = nn.Softmax(dim=-1)
+        self.TopK=heapq.nlargest(k=1, dim=dim) #
+        self.experts = nn.ModuleList([nn.Sequential(
+            nn.Linear(dim, hidden_dim),
+            nn.GELU(),
+            nn.Linear(hidden_dim, dim)
+        ) for _ in range(num_experts)])
 
+    def forward(self, x):
+        # Get outputs from all experts
+        Exp_x = [expert(x) for expert in self.experts]
+        Exp_x = self.mlp(torch.stack(Exp_x, dim=0))
+        # compute the router's output
+        R_w = self.Weight(x)
+        Rou_x = self.softmax(self.TopK(R_w))
+        # combine the experts' outputs
+        output = (Rou_x.unsqueeze(0) * Exp_x).sum(dim=0)
+        print(output)
+        return output
 class SwinTransformerBlock(nn.Module):
     """
     Swin Transformer block based on: "Liu et al.,
@@ -392,6 +420,7 @@ class SwinTransformerBlock(nn.Module):
         act_layer: str = "GELU",
         norm_layer: Type[LayerNorm] = nn.LayerNorm,  # type: ignore
         use_checkpoint: bool = False,
+        use_moe: bool = False,
     ) -> None:
         """
         Args:
@@ -429,7 +458,9 @@ class SwinTransformerBlock(nn.Module):
         self.drop_path = DropPath(drop_path) if drop_path > 0.0 else nn.Identity()
         self.norm2 = norm_layer(dim)
         mlp_hidden_dim = int(dim * mlp_ratio)
+        num_experts = 3 # Eye, Brain, Liver of experts
         self.mlp = Mlp(hidden_size=dim, mlp_dim=mlp_hidden_dim, act=act_layer, dropout_rate=drop, dropout_mode="swin")
+        self.MoE_layer = MoE_Gating_Network(dim=dim, hidden_dim=mlp_hidden_dim, mlp_ratio=mlp_ratio, drop=drop, num_experts=num_experts)
 
     def forward_part1(self, x, mask_matrix):
         x_shape = x.size()
@@ -531,8 +562,10 @@ class SwinTransformerBlock(nn.Module):
         x = shortcut + self.drop_path(x)
         if self.use_checkpoint:
             x = x + checkpoint.checkpoint(self.forward_part2, x)
+        elif self.use_moe:
+            x = x + self.forward_part2(x) + self.MoE_layer(x)
         else:
-            x = x + self.forward_part2(x)
+            x = x + self.forward_part2(x) + self.MoE_layer(x)
         return x
 
 def get_window_size(x_size, window_size, shift_size=None):
@@ -582,6 +615,7 @@ class BasicLayer(nn.Module):
         norm_layer: Type[LayerNorm] = nn.LayerNorm,  # type: ignore
         downsample: isinstance = None,  # type: ignore
         use_checkpoint: bool = False,
+        use_moe: bool = False,
     ) -> None:
         """
         Args:
@@ -619,6 +653,7 @@ class BasicLayer(nn.Module):
                     drop_path=drop_path[i] if isinstance(drop_path, list) else drop_path,
                     norm_layer=norm_layer,
                     use_checkpoint=use_checkpoint,
+                    use_moe=use_checkpoint,
                 )
                 for i in range(depth)
             ]
@@ -1422,7 +1457,7 @@ class CrossAttention(nn.Module):
         return out
 
 class MM_SwinUnter_Segmentation(nn.Module):
-    def __init__(self, n_class = 7, text_prompt = True, VL_CrossAttention = True, fusion_module="", text_prompt_name="CLIP_embedding", text_encoding="word_embedding", res_depth=50) -> None:
+    def __init__(self, n_class = 7, text_prompt = True, VL_CrossAttention = True, use_moe=True, fusion_module="", text_prompt_name="CLIP_embedding", text_encoding="word_embedding", res_depth=50) -> None:
         super(MM_SwinUnter_Segmentation, self).__init__()
         self.text_prompt = text_prompt
         self.text_encoding = text_encoding
