@@ -1,2 +1,2 @@
-# MedM3oE
-This code is implementation of paper "Towards a Robust 3D Vision-Language Foundation Model with Mixture of Experts for Multi-modal Multi-organ MR Image Analysis"
+# MedBFVLP
+This code is implementation of paper "MedBFVLP: Medical Bidirectional Fine-grained Vision–Language Pretraining for Multi-task MR Image Analysis"
