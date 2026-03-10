@@ -1,2 +1,2 @@
 # MedBFVLM
-This code is implementation of paper "MedBFVLM: Medical Bidirectional Fine-grained Vision–Language Model for Multi-task MR Image Analysis"
+This code is implementation of paper "Dual-Granularity Vision-Language Pre-training for Efficient 3D Medical Image Understanding".
